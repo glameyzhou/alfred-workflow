@@ -1,0 +1,767 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>com.zy.timestamp.converter</string>
+	<key>category</key>
+	<string>Tools</string>
+	<key>connections</key>
+	<dict>
+		<key>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E01</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E03</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E02</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E03</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+	</dict>
+	<key>createdby</key>
+	<string>WorkBuddy</string>
+	<key>description</key>
+	<string>时间戳 ⇄ 标准时间双向转换，自动识别秒/毫秒，回车复制</string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>Timestamp Converter</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>alfredfiltersresults</key>
+				<false/>
+				<key>alfredfiltersresultsmatchmode</key>
+				<integer>0</integer>
+				<key>argumenttreatemptyqueryasnil</key>
+				<false/>
+				<key>argumenttrimmode</key>
+				<integer>0</integer>
+				<key>argumenttype</key>
+				<integer>1</integer>
+				<key>escaping</key>
+				<integer>127</integer>
+				<key>keyword</key>
+				<string>ts</string>
+				<key>queuedelaycustom</key>
+				<integer>1</integer>
+				<key>queuedelayimmediatelyinitially</key>
+				<true/>
+				<key>queuedelaymode</key>
+				<integer>0</integer>
+				<key>queuemode</key>
+				<integer>1</integer>
+				<key>runningsubtext</key>
+				<string>正在转换…</string>
+				<key>script</key>
+				<string>/*
+ * Timestamp Converter for Alfred 4 / 5
+ * ------------------------------------------------------------------
+ * 运行时：macOS 自带 JavaScript for Automation (JXA)，无需安装任何依赖。
+ * 该文件会被打包脚本内嵌进 info.plist 的 Script Filter 中，也可以单独运行：
+ *
+ *   osascript -l JavaScript convert.js "1793845172"
+ *   osascript -l JavaScript convert.js "1793845172000"
+ *   osascript -l JavaScript convert.js "2026-11-05 10:22:08"
+ *   osascript -l JavaScript convert.js            # 当前时间
+ *
+ * 输出：Alfred Script Filter JSON（items），回车后由 Copy to Clipboard 复制 arg。
+ * 时区：始终使用系统本地时区（如中国标准时间 UTC+8）。
+ * 语法：刻意使用 ES5，兼容任意版本的 JXA / JavaScriptCore。
+ */
+
+var ICON = { path: 'icon.png' };
+
+function pad(n, w) {
+    var s = String(n);
+    while (s.length &lt; w) { s = '0' + s; }
+    return s;
+}
+
+/** 格式化：withMs = true 时输出 yyyy-MM-dd HH:mm:ss.SSS */
+function fmt(d, withMs) {
+    var out = pad(d.getFullYear(), 4) + '-' + pad(d.getMonth() + 1, 2) + '-' + pad(d.getDate(), 2) +
+              ' ' + pad(d.getHours(), 2) + ':' + pad(d.getMinutes(), 2) + ':' + pad(d.getSeconds(), 2);
+    if (withMs) { out += '.' + pad(d.getMilliseconds(), 3); }
+    return out;
+}
+
+/** 目标时刻的 UTC 偏移标签，例如 UTC+8 / UTC-5:30 */
+function tzLabel(d) {
+    var off = -d.getTimezoneOffset();           // 分钟，向东为正
+    var sign = off &gt;= 0 ? '+' : '-';
+    var h = Math.floor(Math.abs(off) / 60);
+    var m = Math.abs(off) % 60;
+    return 'UTC' + sign + h + (m ? ':' + pad(m, 2) : '');
+}
+
+/** ISO 8601，带本地 UTC 偏移 */
+function iso(d) {
+    var off = -d.getTimezoneOffset();
+    var sign = off &gt;= 0 ? '+' : '-';
+    return fmt(d, false).replace(' ', 'T') + sign +
+           pad(Math.floor(Math.abs(off) / 60), 2) + ':' + pad(Math.abs(off) % 60, 2);
+}
+
+function validYMD(y, mo, day) {
+    if (y &lt; 1 || mo &lt; 1 || mo &gt; 12 || day &lt; 1 || day &gt; 31) { return false; }
+    var t = new Date(y, mo - 1, day, 0, 0, 0, 0);
+    return t.getFullYear() === y &amp;&amp; t.getMonth() === mo - 1 &amp;&amp; t.getDate() === day;
+}
+
+/** 用本地时区构造 Date，字段非法时返回 null（防止 2 月 30 日被自动进位） */
+function buildDate(y, mo, day, h, mi, s, ms) {
+    h = h || 0; mi = mi || 0; s = s || 0; ms = ms || 0;
+    if (!validYMD(y, mo, day) || h &gt; 23 || mi &gt; 59 || s &gt; 59) { return null; }
+    var d = new Date(y, mo - 1, day, h, mi, s, ms);
+    return isNaN(d.getTime()) ? null : d;
+}
+
+function fracsToMs(f) {
+    if (!f) { return 0; }
+    return Number((f + '000').slice(0, 3));
+}
+
+/**
+ * 解析标准时间字符串；支持：
+ *   yyyy-MM-dd HH:mm:ss / yyyy-MM-dd HH:mm / yyyy-MM-dd
+ *   yyyy/MM/dd HH:mm:ss、yyyy.MM.dd、yyyy-MM-ddTHH:mm:ss.SSS
+ *   yyyyMMdd、yyyyMMddHHmmss
+ *   yyyy年M月d日 HH:mm:ss
+ *   带时区 ISO：2026-11-05T10:22:08+08:00 / ...Z
+ */
+function parseDate(raw) {
+    var m, d;
+
+    // 紧凑数字日期优先于「8 位秒级时间戳」，符合日常直觉
+    m = /^(\d{4})(\d{2})(\d{2})$/.exec(raw);
+    if (m) {
+        d = buildDate(+m[1], +m[2], +m[3], 0, 0, 0, 0);
+        if (d) { return d; }
+    }
+    m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(raw);
+    if (m) {
+        d = buildDate(+m[1], +m[2], +m[3], +m[4], +m[5], +m[6], 0);
+        if (d) { return d; }
+    }
+
+    // 常规日期 / 日期时间（空格或 T 分隔，可带小数秒）
+    m = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:[.,](\d{1,3}))?)?)?$/.exec(raw);
+    if (m) {
+        d = buildDate(+m[1], +m[2], +m[3], m[4] ? +m[4] : 0,
+                      m[5] ? +m[5] : 0, m[6] ? +m[6] : 0, fracsToMs(m[7]));
+        if (d) { return d; }
+    }
+
+    // 中文日期
+    m = /^(\d{4})年(\d{1,2})月(\d{1,2})日?(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/.exec(raw);
+    if (m) {
+        d = buildDate(+m[1], +m[2], +m[3], m[4] ? +m[4] : 0,
+                      m[5] ? +m[5] : 0, m[6] ? +m[6] : 0, 0);
+        if (d) { return d; }
+    }
+
+    // 带时区的 ISO 8601，交给标准解析器
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(raw)) {
+        var t = Date.parse(raw);
+        if (!isNaN(t)) { return new Date(t); }
+    }
+
+    return null;
+}
+
+/** 纯数字（可带正负号、可带小数） */
+function isNumeric(s) {
+    return /^[+-]?\d+(?:\.\d+)?$/.test(s);
+}
+
+/**
+ * 自动识别单位（按整数位数，避免阈值在边界误判）：
+ *   &lt;= 10 位 或含小数点 -&gt; 秒        11~15 位 -&gt; 毫秒
+ *   16~18 位 -&gt; 微秒                  &gt;= 19 位 -&gt; 纳秒
+ */
+function numericToMs(raw) {
+    var v = Number(raw);
+    var digits = raw.replace(/[^0-9]/g, '').length;
+    var hasDot = raw.indexOf('.') !== -1;
+    if (hasDot || digits &lt;= 10) { return { ms: v * 1000, unit: '秒 (s)' }; }
+    if (digits &gt;= 19)          { return { ms: v / 1e6, unit: '纳秒 (ns)' }; }
+    if (digits &gt;= 16)          { return { ms: v / 1e3, unit: '微秒 (µs)' }; }
+    return { ms: v, unit: '毫秒 (ms)' };
+}
+
+function makeItem(title, subtitle, arg, mods, valid) {
+    var it = {
+        title: title,
+        subtitle: subtitle,
+        arg: arg,
+        valid: valid !== false,
+        icon: ICON,
+        text: { copy: arg, largetype: title }
+    };
+    if (mods) { it.mods = mods; }
+    return it;
+}
+
+/** 时间戳 -&gt; 标准时间。默认只复制单一格式；毫秒值显示在副标题与独立结果项里。 */
+function resultFromMs(ms, unit, isNow) {
+    var d = new Date(ms);
+    if (!isFinite(ms) || isNaN(d.getTime())) { return resultError('时间戳超出可表示范围'); }
+
+    var msVal  = Math.round(ms);
+    var secVal = Math.trunc ? Math.trunc(msVal / 1000) : Math.floor(msVal / 1000);
+    var std    = fmt(d, false);
+    var precise = fmt(d, true);
+    var display = (isNow || d.getMilliseconds() !== 0) ? precise : std;
+    var combined = display + ' (' + msVal + ')';
+    var tz = tzLabel(d);
+    var tag = isNow ? '当前时间' : unit + ' → 标准时间';
+    var outOfRange = (d.getFullYear() &lt; 1900 || d.getFullYear() &gt; 3000);
+    if (outOfRange) { tag += '  ⚠ 年份超出常用范围'; }
+
+    var items = [];
+    // 默认回车只复制一种格式，不把标准时间和毫秒值拼成一串
+    items.push(makeItem(
+        display,
+        tag + ' · ' + msVal + ' ms · ' + secVal + ' s · ' + tz + ' · ↵ 复制',
+        display,
+        {
+            cmd:  { valid: true, arg: String(msVal), subtitle: '⌘ 复制毫秒时间戳  ' + msVal },
+            alt:  { valid: true, arg: String(secVal), subtitle: '⌥ 复制秒级时间戳  ' + secVal },
+            ctrl: { valid: true, arg: combined,       subtitle: '⌃ 复制完整结果（标准时间 + 毫秒值）' }
+        }
+    ));
+    items.push(makeItem('毫秒时间戳  ' + msVal, '↵ 复制 · 13 位绝对毫秒值', String(msVal)));
+    items.push(makeItem('秒级时间戳  ' + secVal, '↵ 复制 · 10 位秒值', String(secVal)));
+    items.push(makeItem('完整结果  ' + combined, '↵ 复制 · 需要一次拿到两种格式时选这项', combined));
+    items.push(makeItem('ISO 8601  ' + iso(d), '↵ 复制 · 带本地时区偏移', iso(d)));
+    if (outOfRange) {
+        items.push({
+            title: '⚠ 结果年份 ' + d.getFullYear() + ' 超出 1900~3000，请确认单位是否选对',
+            subtitle: '自动识别规则：≤10 位=秒，11~15 位=毫秒，16~18 位=微秒，≥19 位=纳秒',
+            valid: false,
+            icon: ICON
+        });
+    }
+    return { items: items };
+}
+
+/** 标准时间 -&gt; 时间戳（同时给出毫秒 / 秒 / 标准格式） */
+function resultFromDate(d) {
+    var msVal  = d.getTime();
+    var secVal = Math.trunc ? Math.trunc(msVal / 1000) : Math.floor(msVal / 1000);
+    var std = fmt(d, false);
+    var combined = std + ' (' + msVal + ')';
+
+    var items = [];
+    items.push(makeItem(
+        String(msVal),
+        '毫秒 ' + msVal + ' · 秒 ' + secVal + ' · ' + std + ' · ' + tzLabel(d) + ' · ↵ 复制',
+        String(msVal),
+        {
+            cmd: { valid: true, arg: String(secVal), subtitle: '⌘ 复制秒级时间戳  ' + secVal },
+            alt: { valid: true, arg: std,           subtitle: '⌥ 复制标准时间  ' + std }
+        }
+    ));
+    items.push(makeItem('秒级时间戳  ' + secVal, '↵ 复制 · 10 位秒值', String(secVal)));
+    items.push(makeItem('标准时间  ' + std, '↵ 复制 · yyyy-MM-dd HH:mm:ss', std));
+    items.push(makeItem('完整结果  ' + combined, '↵ 复制 · 需要一次拿到两种格式时选这项', combined));
+    items.push(makeItem('ISO 8601  ' + iso(d), '↵ 复制 · 带本地时区偏移', iso(d)));
+    return { items: items };
+}
+
+/** 非法输入：返回不可执行的提示项，回车不会污染剪贴板 */
+function resultError(raw) {
+    var q = String(raw);
+    if (q.length &gt; 42) { q = q.slice(0, 42) + '…'; }
+    return { items: [
+        {
+            title: '⚠ 无法识别：' + q,
+            subtitle: '支持 10 位秒 / 13 位毫秒时间戳，或 yyyy-MM-dd HH:mm:ss 等日期格式',
+            valid: false,
+            icon: ICON
+        },
+        {
+            title: '示例  1793845172 ｜ 1793845172000 ｜ 2026-11-05 10:22:08 ｜ 留空取当前时间',
+            subtitle: '自动识别 秒 / 毫秒 / 微秒 / 纳秒 · 本地时区 ' + tzLabel(new Date()) + ' · valid=false 不复制',
+            valid: false,
+            icon: ICON
+        }
+    ]};
+}
+
+/** Alfred Script Filter 入口 */
+function run(argv) {
+    var q = '';
+    if (argv &amp;&amp; argv.length &gt; 0 &amp;&amp; argv[0] !== undefined &amp;&amp; argv[0] !== null) {
+        q = String(argv[0]);
+    }
+    q = q.replace(/^\s+|\s+$/g, '');
+
+    try {
+        if (q === '') {
+            return JSON.stringify(resultFromMs(Date.now(), '当前时间', true));
+        }
+        if (isNumeric(q)) {
+            // 8 / 14 位纯数字优先按 yyyyMMdd / yyyyMMddHHmmss 解读
+            if (q.length === 8 || q.length === 14) {
+                var asDate = parseDate(q);
+                if (asDate) { return JSON.stringify(resultFromDate(asDate)); }
+            }
+            var n = numericToMs(q);
+            return JSON.stringify(resultFromMs(n.ms, n.unit, false));
+        }
+        var d = parseDate(q);
+        if (d) { return JSON.stringify(resultFromDate(d)); }
+        return JSON.stringify(resultError(q));
+    } catch (e) {
+        return JSON.stringify(resultError(q));
+    }
+}
+</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>subtext</key>
+				<string>时间戳 ⇄ 标准时间 · 留空取当前时间</string>
+				<key>title</key>
+				<string>时间戳转换 (ts)</string>
+				<key>type</key>
+				<integer>7</integer>
+				<key>withspace</key>
+				<false/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.scriptfilter</string>
+			<key>uid</key>
+			<string>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E01</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>autopaste</key>
+				<false/>
+				<key>clipboardtext</key>
+				<string>{query}</string>
+				<key>ignoredynamicplaceholders</key>
+				<false/>
+				<key>transient</key>
+				<false/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.output.clipboard</string>
+			<key>uid</key>
+			<string>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E03</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>alfredfiltersresults</key>
+				<false/>
+				<key>alfredfiltersresultsmatchmode</key>
+				<integer>0</integer>
+				<key>argumenttreatemptyqueryasnil</key>
+				<false/>
+				<key>argumenttrimmode</key>
+				<integer>0</integer>
+				<key>argumenttype</key>
+				<integer>2</integer>
+				<key>escaping</key>
+				<integer>127</integer>
+				<key>keyword</key>
+				<string>tsnow</string>
+				<key>queuedelaycustom</key>
+				<integer>1</integer>
+				<key>queuedelayimmediatelyinitially</key>
+				<true/>
+				<key>queuedelaymode</key>
+				<integer>0</integer>
+				<key>queuemode</key>
+				<integer>1</integer>
+				<key>runningsubtext</key>
+				<string>正在转换…</string>
+				<key>script</key>
+				<string>/*
+ * Timestamp Converter for Alfred 4 / 5
+ * ------------------------------------------------------------------
+ * 运行时：macOS 自带 JavaScript for Automation (JXA)，无需安装任何依赖。
+ * 该文件会被打包脚本内嵌进 info.plist 的 Script Filter 中，也可以单独运行：
+ *
+ *   osascript -l JavaScript convert.js "1793845172"
+ *   osascript -l JavaScript convert.js "1793845172000"
+ *   osascript -l JavaScript convert.js "2026-11-05 10:22:08"
+ *   osascript -l JavaScript convert.js            # 当前时间
+ *
+ * 输出：Alfred Script Filter JSON（items），回车后由 Copy to Clipboard 复制 arg。
+ * 时区：始终使用系统本地时区（如中国标准时间 UTC+8）。
+ * 语法：刻意使用 ES5，兼容任意版本的 JXA / JavaScriptCore。
+ */
+
+var ICON = { path: 'icon.png' };
+
+function pad(n, w) {
+    var s = String(n);
+    while (s.length &lt; w) { s = '0' + s; }
+    return s;
+}
+
+/** 格式化：withMs = true 时输出 yyyy-MM-dd HH:mm:ss.SSS */
+function fmt(d, withMs) {
+    var out = pad(d.getFullYear(), 4) + '-' + pad(d.getMonth() + 1, 2) + '-' + pad(d.getDate(), 2) +
+              ' ' + pad(d.getHours(), 2) + ':' + pad(d.getMinutes(), 2) + ':' + pad(d.getSeconds(), 2);
+    if (withMs) { out += '.' + pad(d.getMilliseconds(), 3); }
+    return out;
+}
+
+/** 目标时刻的 UTC 偏移标签，例如 UTC+8 / UTC-5:30 */
+function tzLabel(d) {
+    var off = -d.getTimezoneOffset();           // 分钟，向东为正
+    var sign = off &gt;= 0 ? '+' : '-';
+    var h = Math.floor(Math.abs(off) / 60);
+    var m = Math.abs(off) % 60;
+    return 'UTC' + sign + h + (m ? ':' + pad(m, 2) : '');
+}
+
+/** ISO 8601，带本地 UTC 偏移 */
+function iso(d) {
+    var off = -d.getTimezoneOffset();
+    var sign = off &gt;= 0 ? '+' : '-';
+    return fmt(d, false).replace(' ', 'T') + sign +
+           pad(Math.floor(Math.abs(off) / 60), 2) + ':' + pad(Math.abs(off) % 60, 2);
+}
+
+function validYMD(y, mo, day) {
+    if (y &lt; 1 || mo &lt; 1 || mo &gt; 12 || day &lt; 1 || day &gt; 31) { return false; }
+    var t = new Date(y, mo - 1, day, 0, 0, 0, 0);
+    return t.getFullYear() === y &amp;&amp; t.getMonth() === mo - 1 &amp;&amp; t.getDate() === day;
+}
+
+/** 用本地时区构造 Date，字段非法时返回 null（防止 2 月 30 日被自动进位） */
+function buildDate(y, mo, day, h, mi, s, ms) {
+    h = h || 0; mi = mi || 0; s = s || 0; ms = ms || 0;
+    if (!validYMD(y, mo, day) || h &gt; 23 || mi &gt; 59 || s &gt; 59) { return null; }
+    var d = new Date(y, mo - 1, day, h, mi, s, ms);
+    return isNaN(d.getTime()) ? null : d;
+}
+
+function fracsToMs(f) {
+    if (!f) { return 0; }
+    return Number((f + '000').slice(0, 3));
+}
+
+/**
+ * 解析标准时间字符串；支持：
+ *   yyyy-MM-dd HH:mm:ss / yyyy-MM-dd HH:mm / yyyy-MM-dd
+ *   yyyy/MM/dd HH:mm:ss、yyyy.MM.dd、yyyy-MM-ddTHH:mm:ss.SSS
+ *   yyyyMMdd、yyyyMMddHHmmss
+ *   yyyy年M月d日 HH:mm:ss
+ *   带时区 ISO：2026-11-05T10:22:08+08:00 / ...Z
+ */
+function parseDate(raw) {
+    var m, d;
+
+    // 紧凑数字日期优先于「8 位秒级时间戳」，符合日常直觉
+    m = /^(\d{4})(\d{2})(\d{2})$/.exec(raw);
+    if (m) {
+        d = buildDate(+m[1], +m[2], +m[3], 0, 0, 0, 0);
+        if (d) { return d; }
+    }
+    m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(raw);
+    if (m) {
+        d = buildDate(+m[1], +m[2], +m[3], +m[4], +m[5], +m[6], 0);
+        if (d) { return d; }
+    }
+
+    // 常规日期 / 日期时间（空格或 T 分隔，可带小数秒）
+    m = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:[.,](\d{1,3}))?)?)?$/.exec(raw);
+    if (m) {
+        d = buildDate(+m[1], +m[2], +m[3], m[4] ? +m[4] : 0,
+                      m[5] ? +m[5] : 0, m[6] ? +m[6] : 0, fracsToMs(m[7]));
+        if (d) { return d; }
+    }
+
+    // 中文日期
+    m = /^(\d{4})年(\d{1,2})月(\d{1,2})日?(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/.exec(raw);
+    if (m) {
+        d = buildDate(+m[1], +m[2], +m[3], m[4] ? +m[4] : 0,
+                      m[5] ? +m[5] : 0, m[6] ? +m[6] : 0, 0);
+        if (d) { return d; }
+    }
+
+    // 带时区的 ISO 8601，交给标准解析器
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(raw)) {
+        var t = Date.parse(raw);
+        if (!isNaN(t)) { return new Date(t); }
+    }
+
+    return null;
+}
+
+/** 纯数字（可带正负号、可带小数） */
+function isNumeric(s) {
+    return /^[+-]?\d+(?:\.\d+)?$/.test(s);
+}
+
+/**
+ * 自动识别单位（按整数位数，避免阈值在边界误判）：
+ *   &lt;= 10 位 或含小数点 -&gt; 秒        11~15 位 -&gt; 毫秒
+ *   16~18 位 -&gt; 微秒                  &gt;= 19 位 -&gt; 纳秒
+ */
+function numericToMs(raw) {
+    var v = Number(raw);
+    var digits = raw.replace(/[^0-9]/g, '').length;
+    var hasDot = raw.indexOf('.') !== -1;
+    if (hasDot || digits &lt;= 10) { return { ms: v * 1000, unit: '秒 (s)' }; }
+    if (digits &gt;= 19)          { return { ms: v / 1e6, unit: '纳秒 (ns)' }; }
+    if (digits &gt;= 16)          { return { ms: v / 1e3, unit: '微秒 (µs)' }; }
+    return { ms: v, unit: '毫秒 (ms)' };
+}
+
+function makeItem(title, subtitle, arg, mods, valid) {
+    var it = {
+        title: title,
+        subtitle: subtitle,
+        arg: arg,
+        valid: valid !== false,
+        icon: ICON,
+        text: { copy: arg, largetype: title }
+    };
+    if (mods) { it.mods = mods; }
+    return it;
+}
+
+/** 时间戳 -&gt; 标准时间。默认只复制单一格式；毫秒值显示在副标题与独立结果项里。 */
+function resultFromMs(ms, unit, isNow) {
+    var d = new Date(ms);
+    if (!isFinite(ms) || isNaN(d.getTime())) { return resultError('时间戳超出可表示范围'); }
+
+    var msVal  = Math.round(ms);
+    var secVal = Math.trunc ? Math.trunc(msVal / 1000) : Math.floor(msVal / 1000);
+    var std    = fmt(d, false);
+    var precise = fmt(d, true);
+    var display = (isNow || d.getMilliseconds() !== 0) ? precise : std;
+    var combined = display + ' (' + msVal + ')';
+    var tz = tzLabel(d);
+    var tag = isNow ? '当前时间' : unit + ' → 标准时间';
+    var outOfRange = (d.getFullYear() &lt; 1900 || d.getFullYear() &gt; 3000);
+    if (outOfRange) { tag += '  ⚠ 年份超出常用范围'; }
+
+    var items = [];
+    // 默认回车只复制一种格式，不把标准时间和毫秒值拼成一串
+    items.push(makeItem(
+        display,
+        tag + ' · ' + msVal + ' ms · ' + secVal + ' s · ' + tz + ' · ↵ 复制',
+        display,
+        {
+            cmd:  { valid: true, arg: String(msVal), subtitle: '⌘ 复制毫秒时间戳  ' + msVal },
+            alt:  { valid: true, arg: String(secVal), subtitle: '⌥ 复制秒级时间戳  ' + secVal },
+            ctrl: { valid: true, arg: combined,       subtitle: '⌃ 复制完整结果（标准时间 + 毫秒值）' }
+        }
+    ));
+    items.push(makeItem('毫秒时间戳  ' + msVal, '↵ 复制 · 13 位绝对毫秒值', String(msVal)));
+    items.push(makeItem('秒级时间戳  ' + secVal, '↵ 复制 · 10 位秒值', String(secVal)));
+    items.push(makeItem('完整结果  ' + combined, '↵ 复制 · 需要一次拿到两种格式时选这项', combined));
+    items.push(makeItem('ISO 8601  ' + iso(d), '↵ 复制 · 带本地时区偏移', iso(d)));
+    if (outOfRange) {
+        items.push({
+            title: '⚠ 结果年份 ' + d.getFullYear() + ' 超出 1900~3000，请确认单位是否选对',
+            subtitle: '自动识别规则：≤10 位=秒，11~15 位=毫秒，16~18 位=微秒，≥19 位=纳秒',
+            valid: false,
+            icon: ICON
+        });
+    }
+    return { items: items };
+}
+
+/** 标准时间 -&gt; 时间戳（同时给出毫秒 / 秒 / 标准格式） */
+function resultFromDate(d) {
+    var msVal  = d.getTime();
+    var secVal = Math.trunc ? Math.trunc(msVal / 1000) : Math.floor(msVal / 1000);
+    var std = fmt(d, false);
+    var combined = std + ' (' + msVal + ')';
+
+    var items = [];
+    items.push(makeItem(
+        String(msVal),
+        '毫秒 ' + msVal + ' · 秒 ' + secVal + ' · ' + std + ' · ' + tzLabel(d) + ' · ↵ 复制',
+        String(msVal),
+        {
+            cmd: { valid: true, arg: String(secVal), subtitle: '⌘ 复制秒级时间戳  ' + secVal },
+            alt: { valid: true, arg: std,           subtitle: '⌥ 复制标准时间  ' + std }
+        }
+    ));
+    items.push(makeItem('秒级时间戳  ' + secVal, '↵ 复制 · 10 位秒值', String(secVal)));
+    items.push(makeItem('标准时间  ' + std, '↵ 复制 · yyyy-MM-dd HH:mm:ss', std));
+    items.push(makeItem('完整结果  ' + combined, '↵ 复制 · 需要一次拿到两种格式时选这项', combined));
+    items.push(makeItem('ISO 8601  ' + iso(d), '↵ 复制 · 带本地时区偏移', iso(d)));
+    return { items: items };
+}
+
+/** 非法输入：返回不可执行的提示项，回车不会污染剪贴板 */
+function resultError(raw) {
+    var q = String(raw);
+    if (q.length &gt; 42) { q = q.slice(0, 42) + '…'; }
+    return { items: [
+        {
+            title: '⚠ 无法识别：' + q,
+            subtitle: '支持 10 位秒 / 13 位毫秒时间戳，或 yyyy-MM-dd HH:mm:ss 等日期格式',
+            valid: false,
+            icon: ICON
+        },
+        {
+            title: '示例  1793845172 ｜ 1793845172000 ｜ 2026-11-05 10:22:08 ｜ 留空取当前时间',
+            subtitle: '自动识别 秒 / 毫秒 / 微秒 / 纳秒 · 本地时区 ' + tzLabel(new Date()) + ' · valid=false 不复制',
+            valid: false,
+            icon: ICON
+        }
+    ]};
+}
+
+/** Alfred Script Filter 入口 */
+function run(argv) {
+    var q = '';
+    if (argv &amp;&amp; argv.length &gt; 0 &amp;&amp; argv[0] !== undefined &amp;&amp; argv[0] !== null) {
+        q = String(argv[0]);
+    }
+    q = q.replace(/^\s+|\s+$/g, '');
+
+    try {
+        if (q === '') {
+            return JSON.stringify(resultFromMs(Date.now(), '当前时间', true));
+        }
+        if (isNumeric(q)) {
+            // 8 / 14 位纯数字优先按 yyyyMMdd / yyyyMMddHHmmss 解读
+            if (q.length === 8 || q.length === 14) {
+                var asDate = parseDate(q);
+                if (asDate) { return JSON.stringify(resultFromDate(asDate)); }
+            }
+            var n = numericToMs(q);
+            return JSON.stringify(resultFromMs(n.ms, n.unit, false));
+        }
+        var d = parseDate(q);
+        if (d) { return JSON.stringify(resultFromDate(d)); }
+        return JSON.stringify(resultError(q));
+    } catch (e) {
+        return JSON.stringify(resultError(q));
+    }
+}
+</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>subtext</key>
+				<string>时间戳 ⇄ 标准时间 · 留空取当前时间</string>
+				<key>title</key>
+				<string>当前时间 (tsnow)</string>
+				<key>type</key>
+				<integer>7</integer>
+				<key>withspace</key>
+				<false/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.scriptfilter</string>
+			<key>uid</key>
+			<string>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E02</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string>Timestamp Converter · 时间戳 ⇄ 标准时间
+
+【触发】
+  ts                       当前完整时间 + 绝对毫秒值
+  ts 1793845172            10 位秒级时间戳 -&gt; 标准时间
+  ts 1793845172000         13 位毫秒级时间戳 -&gt; 标准时间
+  ts 2026-11-05 10:22:08  标准时间 -&gt; 毫秒/秒时间戳
+  tsnow                    直接取当前时间（无参数入口）
+
+【支持的日期写法】
+  yyyy-MM-dd HH:mm:ss(.SSS) / yyyy-MM-dd HH:mm / yyyy-MM-dd
+  yyyy/MM/dd、yyyy.MM.dd、yyyy-MM-ddTHH:mm:ss
+  yyyyMMdd、yyyyMMddHHmmss、yyyy年M月d日 HH:mm:ss
+  带时区 ISO：2026-11-05T10:22:08+08:00 / ...Z
+
+【单位自动识别（纯数字）】
+  &lt;=10 位或含小数点 -&gt; 秒     11~15 位 -&gt; 毫秒
+  16~18 位 -&gt; 微秒            &gt;=19 位 -&gt; 纳秒
+  8 位 / 14 位纯数字优先按 yyyyMMdd / yyyyMMddHHmmss 解读。
+
+【结果】
+  主结果回车只复制单一格式，例如：
+      2026-11-05 10:19:32
+  绝对毫秒值直接显示在主结果的副标题里，并有独立结果项可复制，
+  不会把两种格式混着复制进剪贴板。
+  其余结果项：毫秒值 / 秒值 / 完整结果（标准时间+毫秒值）/ ISO 8601。
+  ⌘ 回车 = 复制毫秒值，⌥ 回车 = 复制秒值，⌃ 回车 = 复制完整结果。
+  ⌘C 复制、⌘L 大字号预览；非法输入返回 valid=false，不会污染剪贴板。
+
+【时区】始终使用 macOS 系统本地时区（如中国标准时间 UTC+8）。
+
+【依赖】无。核心逻辑用 macOS 自带 JXA 编写，内嵌于 info.plist，
+不需要 Python / Node / Homebrew，换机后双击安装即可使用。
+
+【自定义】修改 convert.js 后运行 `python3 build.py` 重新打包；
+关键字 ts / tsnow 可在 Alfred Workflow 编辑器里双击 Script Filter 修改。
+</string>
+	<key>uidata</key>
+	<dict>
+		<key>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E01</key>
+		<dict>
+			<key>note</key>
+			<string>主入口：留空 / 时间戳 / 日期字符串</string>
+			<key>xpos</key>
+			<integer>50</integer>
+			<key>ypos</key>
+			<integer>50</integer>
+		</dict>
+		<key>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E02</key>
+		<dict>
+			<key>note</key>
+			<string>无参数入口：直接取当前时间</string>
+			<key>xpos</key>
+			<integer>50</integer>
+			<key>ypos</key>
+			<integer>190</integer>
+		</dict>
+		<key>7C3A1E50-9B21-4D6E-A1F0-1A2B3C4D5E03</key>
+		<dict>
+			<key>note</key>
+			<string>回车复制到剪贴板</string>
+			<key>xpos</key>
+			<integer>330</integer>
+			<key>ypos</key>
+			<integer>110</integer>
+		</dict>
+	</dict>
+	<key>version</key>
+	<string>1.0.1</string>
+	<key>webaddress</key>
+	<string></string>
+</dict>
+</plist>

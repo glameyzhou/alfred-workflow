@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>com.zy.baseconverter</string>
+	<key>connections</key>
+	<dict>
+		<key>base-script-filter</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>base-clipboard-output</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+	</dict>
+	<key>createdby</key>
+	<string>zy</string>
+	<key>description</key>
+	<string>进制转换：自动识别 0x/0b/0o 前缀与裸数字，显示十/十六/二/八进制，回车复制</string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>Base Converter（进制转换）</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>autopaste</key>
+				<false/>
+				<key>clipboardtext</key>
+				<string></string>
+				<key>ignoredynamicplaceholders</key>
+				<false/>
+				<key>transient</key>
+				<false/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.output.clipboard</string>
+			<key>uid</key>
+			<string>base-clipboard-output</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>alfredfiltersresults</key>
+				<false/>
+				<key>alfredfiltersresultsmatchmode</key>
+				<integer>0</integer>
+				<key>argumenttreatemptyqueryasnil</key>
+				<false/>
+				<key>argumenttrimmode</key>
+				<integer>0</integer>
+				<key>argumenttype</key>
+				<integer>1</integer>
+				<key>escaping</key>
+				<integer>127</integer>
+				<key>keyword</key>
+				<string>b</string>
+				<key>queuedelaycustom</key>
+				<integer>3</integer>
+				<key>queuedelayimmediatelyinitially</key>
+				<true/>
+				<key>queuedelaymode</key>
+				<integer>0</integer>
+				<key>queuemode</key>
+				<integer>1</integer>
+				<key>runningsubtext</key>
+				<string>转换中…</string>
+				<key>script</key>
+				<string>/usr/bin/python3 base.py "{query}"</string>
+				<key>scriptargtype</key>
+				<integer>0</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>subtext</key>
+				<string>255 / 0xff / ff / 0b1010 / 0o17（自动识别进制）</string>
+				<key>title</key>
+				<string>进制转换</string>
+				<key>type</key>
+				<integer>0</integer>
+				<key>withspace</key>
+				<true/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.scriptfilter</string>
+			<key>uid</key>
+			<string>base-script-filter</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string>用法：呼出 Alfred，输入关键字 b 加空格再输数值。
+
+自动识别规则：
+- 0x 前缀 → 十六进制
+- 0b 前缀 → 二进制
+- 0o 前缀 → 八进制
+- 纯数字 → 十进制
+- 含 a-f 的裸串（如 ff）→ 按十六进制
+
+结果同时显示十/十六/二/八进制，↑↓ 选择，回车复制所选值（⌘C 亦可）。</string>
+	<key>uidata</key>
+	<dict>
+		<key>base-clipboard-output</key>
+		<dict>
+			<key>xpos</key>
+			<real>300</real>
+			<key>ypos</key>
+			<real>145</real>
+		</dict>
+		<key>base-script-filter</key>
+		<dict>
+			<key>xpos</key>
+			<real>100</real>
+			<key>ypos</key>
+			<real>145</real>
+		</dict>
+	</dict>
+	<key>version</key>
+	<string>1.0</string>
+	<key>webaddress</key>
+	<string></string>
+</dict>
+</plist>
